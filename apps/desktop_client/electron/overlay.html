@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ORCHESTRA AI — Visual Overlay</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    svg {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+    }
+    .ov-label {
+      position: fixed;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f8fafc;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <svg id="layer"></svg>
+  <div id="labels"></div>
+  <script>
+    const svg = document.getElementById("layer");
+    const labels = document.getElementById("labels");
+    function render(items) {
+      svg.innerHTML = "";
+      labels.innerHTML = "";
+      if (!Array.isArray(items)) return;
+      const ns = "http://www.w3.org/2000/svg";
+      for (const it of items) {
+        const color = it.color || "#38bdf8";
+        if (it.overlay_type === "circle" || it.overlay_type === "click_intent") {
+          const el = document.createElementNS(ns, "ellipse");
+          el.setAttribute("cx", String(it.x + it.width / 2));
+          el.setAttribute("cy", String(it.y + it.height / 2));
+          el.setAttribute("rx", String(Math.max(16, it.width / 2 + 8)));
+          el.setAttribute("ry", String(Math.max(16, it.height / 2 + 8)));
+          el.setAttribute("fill", "rgba(56,189,248,0.08)");
+          el.setAttribute("stroke", color);
+          el.setAttribute("stroke-width", it.overlay_type === "click_intent" ? "2.5" : "3");
+          svg.appendChild(el);
+        } else if (it.overlay_type === "arrow" && it.to_x != null && it.to_y != null) {
+          const line = document.createElementNS(ns, "line");
+          line.setAttribute("x1", String(it.x));
+          line.setAttribute("y1", String(it.y));
+          line.setAttribute("x2", String(it.to_x));
+          line.setAttribute("y2", String(it.to_y));
+          line.setAttribute("stroke", color);
+          line.setAttribute("stroke-width", "3");
+          svg.appendChild(line);
+        } else {
+          const rect = document.createElementNS(ns, "rect");
+          rect.setAttribute("x", String(it.x));
+          rect.setAttribute("y", String(it.y));
+          rect.setAttribute("width", String(it.width));
+          rect.setAttribute("height", String(it.height));
+          rect.setAttribute("rx", "8");
+          rect.setAttribute("fill", "rgba(56,189,248,0.10)");
+          rect.setAttribute("stroke", color);
+          rect.setAttribute("stroke-width", "3");
+          svg.appendChild(rect);
+        }
+        if (it.label) {
+          const div = document.createElement("div");
+          div.className = "ov-label";
+          div.style.left = `${Math.max(8, it.x)}px`;
+          div.style.top = `${Math.max(8, it.y - 30)}px`;
+          div.style.borderColor = color;
+          div.textContent = it.label;
+          labels.appendChild(div);
+        }
+      }
+    }
+    if (window.orchestraDesktop && window.orchestraDesktop.onRenderOverlays) {
+      window.orchestraDesktop.onRenderOverlays(render);
+    }
+  </script>
+</body>
+</html>

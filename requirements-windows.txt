@@ -1,0 +1,8 @@
+# Optional Windows desktop automation & visual understanding dependencies
+pywinauto>=0.6.8
+mss>=9.0.2
+pillow>=10.4.0
+psutil>=6.1.0
+# Optional CV/OCR fallback:
+# opencv-python-headless>=4.10.0
+# pytesseract>=0.3.13
