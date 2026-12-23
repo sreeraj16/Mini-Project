@@ -13,6 +13,34 @@ export interface TokenPair {
 
 const TOKEN_KEY = "orchestra_access_token";
 const REFRESH_KEY = "orchestra_refresh_token";
+const API_BASE_KEY = "orchestra_api_base_url";
+
+export function getApiBase(): string {
+  const saved = (localStorage.getItem(API_BASE_KEY) || "").trim();
+  const envBase = (import.meta.env?.VITE_API_BASE_URL || "").trim();
+  return (saved || envBase).replace(/\/+$/, "");
+}
+
+export function setApiBase(url: string): void {
+  const cleaned = (url || "").trim().replace(/\/+$/, "");
+  if (!cleaned) localStorage.removeItem(API_BASE_KEY);
+  else localStorage.setItem(API_BASE_KEY, cleaned);
+}
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBase();
+  return base ? `${base}${path.startsWith("/") ? path : `/${path}`}` : path;
+}
+
+function wsBaseUrl(): string {
+  const base = getApiBase();
+  if (base) {
+    return base.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://");
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}`;
+}
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -45,7 +73,7 @@ async function tryRefreshTokens(): Promise<boolean> {
   if (!rt) return false;
   _refreshInFlight = (async () => {
     try {
-      const resp = await fetch("/api/v1/auth/refresh", {
+      const resp = await fetch(apiUrl("/api/v1/auth/refresh"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: rt }),
@@ -72,7 +100,7 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}, _r
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(apiUrl(path), { ...init, headers });
 
   // Automatic silent refresh on 401; if still invalid, clear session & return to login cleanly
   if (resp.status === 401 && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/register") && !path.startsWith("/api/v1/auth/refresh")) {
@@ -100,11 +128,11 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}, _r
 
 export async function downloadAuthenticatedFile(path: string, filename: string): Promise<void> {
   const token = getToken();
-  let resp = await fetch(path, {
+  let resp = await fetch(apiUrl(path), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (resp.status === 401 && (await tryRefreshTokens())) {
-    resp = await fetch(path, {
+    resp = await fetch(apiUrl(path), {
       headers: { Authorization: `Bearer ${getToken()}` },
     });
   }
@@ -124,11 +152,11 @@ export async function downloadAuthenticatedFile(path: string, filename: string):
 
 export async function fetchAuthenticatedImageUrl(path: string): Promise<string> {
   const token = getToken();
-  let resp = await fetch(path, {
+  let resp = await fetch(apiUrl(path), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (resp.status === 401 && (await tryRefreshTokens())) {
-    resp = await fetch(path, {
+    resp = await fetch(apiUrl(path), {
       headers: { Authorization: `Bearer ${getToken()}` },
     });
   }
@@ -140,8 +168,7 @@ export async function fetchAuthenticatedImageUrl(path: string): Promise<string> 
 export function connectEventStream(onEvent: (evt: any) => void): WebSocket | null {
   const token = getToken();
   if (!token) return null;
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws?token=${encodeURIComponent(token)}`);
+  const ws = new WebSocket(`${wsBaseUrl()}/api/v1/ws?token=${encodeURIComponent(token)}`);
   ws.onmessage = (msg) => {
     try {
       onEvent(JSON.parse(msg.data));
@@ -165,7 +192,7 @@ export function connectDesktopStream(
   const disp = opts.displayIndex ?? 0;
   const mode = opts.mode ?? "active_app";
   const ws = new WebSocket(
-    `${proto}//${window.location.host}/api/v1/desktop/stream?token=${encodeURIComponent(token)}&fps=${fps}&quality=${quality}&display_index=${disp}&mode=${encodeURIComponent(mode)}`
+    `${wsBaseUrl()}/api/v1/desktop/stream?token=${encodeURIComponent(token)}&fps=${fps}&quality=${quality}&display_index=${disp}&mode=${encodeURIComponent(mode)}`
   );
   ws.onopen = () => onStatus?.(true);
   ws.onclose = () => onStatus?.(false);

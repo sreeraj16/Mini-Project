@@ -20,8 +20,10 @@ import {
   apiFetch,
   connectEventStream,
   fetchAuthenticatedImageUrl,
+  getApiBase,
   getToken,
   registerAuthExpiredHandler,
+  setApiBase,
   setTokens,
   User,
 } from "./api";
@@ -78,6 +80,8 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [authErr, setAuthErr] = useState("");
+  const [showBackendCfg, setShowBackendCfg] = useState(false);
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getApiBase());
 
   // Navigation & UI chrome
   const [view, setView] = useState<JiwaView>("home");
@@ -837,10 +841,47 @@ export default function App() {
             <button type="submit" className="jiwa-btn jiwa-btn-primary" style={{ marginTop: 4, padding: "11px" }}>
               {authMode === "login" ? "Continue" : "Create account"}
             </button>
-            <button type="button" className="jiwa-btn" onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}>
+            <button
+              type="button"
+              className="jiwa-btn"
+              onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}
+            >
               {authMode === "login" ? "Create an account" : "Back to sign in"}
             </button>
           </form>
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+            <button
+              type="button"
+              className="jiwa-footer-link"
+              style={{ width: "100%", justifyContent: "space-between", padding: "4px 2px" }}
+              onClick={() => setShowBackendCfg((v) => !v)}
+            >
+              <span>Backend URL{getApiBase() ? `: ${getApiBase()}` : " (local proxy)"}</span>
+              <ChevronDown size={13} />
+            </button>
+            {showBackendCfg && (
+              <div className="jiwa-row" style={{ marginTop: 8 }}>
+                <input
+                  className="jiwa-input"
+                  style={{ flex: 1, fontSize: 12.5 }}
+                  placeholder="https://your-orchestra-backend.example.com"
+                  value={backendUrlInput}
+                  onChange={(e) => setBackendUrlInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="jiwa-btn jiwa-btn-sm"
+                  onClick={() => {
+                    setApiBase(backendUrlInput);
+                    setAuthErr("");
+                    notify(backendUrlInput.trim() ? `Backend set to ${backendUrlInput.trim()}` : "Reset to default local proxy.");
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
