@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import secrets
 import warnings
 from functools import lru_cache
@@ -9,6 +10,16 @@ from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> str:
+    return "/tmp/orchestra_data" if os.environ.get("VERCEL") else "./data"
+
+
+def _default_database_url() -> str:
+    if os.environ.get("VERCEL"):
+        return "sqlite+aiosqlite:////tmp/orchestra_data/orchestra.db"
+    return "sqlite+aiosqlite:///./data/orchestra.db"
 
 
 class Settings(BaseSettings):
@@ -34,7 +45,7 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # Storage & Infra
-    database_url: str = "sqlite+aiosqlite:///./data/orchestra.db"
+    database_url: str = Field(default_factory=_default_database_url)
     rabbitmq_url: str = ""
     redis_url: str = ""
     qdrant_mode: str = "local"
@@ -61,9 +72,9 @@ class Settings(BaseSettings):
     # Desktop Automation Companion
     desktop_host: str = "127.0.0.1"
     desktop_port: int = 8006
-    data_dir: str = "./data"
-    artifacts_dir: str = "./data/artifacts"
-    estop_file: str = "./data/estop.flag"
+    data_dir: str = Field(default_factory=_default_data_dir)
+    artifacts_dir: str = Field(default_factory=lambda: f"{_default_data_dir()}/artifacts")
+    estop_file: str = Field(default_factory=lambda: f"{_default_data_dir()}/estop.flag")
 
     # Observability
     otel_exporter_endpoint: str = ""

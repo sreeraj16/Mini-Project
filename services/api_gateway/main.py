@@ -1633,10 +1633,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/companion/status")
     async def companion_status(_user: UserRow = Depends(current_user)):
+        import os
         st = container.desktop.system_status()
+        standalone_url = os.environ.get("DESKTOP_COMPANION_URL") or f"http://{container.settings.desktop_host}:{container.settings.desktop_port}"
         return {
             "companion_mode": "embedded_and_standalone",
-            "standalone_url": "http://127.0.0.1:8006",
+            "standalone_url": standalone_url,
             "interactive_desktop": st["interactive_desktop"],
             "desktop_name": st["desktop_name"],
             "platform": st["platform"],
