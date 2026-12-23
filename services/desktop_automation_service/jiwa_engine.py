@@ -126,7 +126,7 @@ def normalize_hinglish_command(raw: str) -> str:
     # Exact short Hinglish commands
     if low in ("ruko", "band karo", "bas", "ruk jao"):
         return "stop"
-    if low in ("numbers dikhao", "number dikhao", "show numbers"):
+    if low in ("numbers dikhao", "number dikhao", "show numbers", "show controls", "controls dikhao"):
         return "show numbers"
     if low in ("tum kya kar sakte ho", "kya kar sakte ho"):
         return "what can you do"

@@ -190,6 +190,7 @@ declare global {
       hideFloating?: () => Promise<{ open: boolean }>;
       pushOverlays?: (items: any[]) => Promise<{ pushed: number }>;
       updateShortcuts?: (s: { toggleFloating?: string; emergencyStop?: string }) => Promise<any>;
+      setLoginItem?: (openAtLogin: boolean) => Promise<any>;
       onEstopHotkey?: (cb: () => void) => void;
       onRenderOverlays?: (cb: (items: any[]) => void) => void;
     };

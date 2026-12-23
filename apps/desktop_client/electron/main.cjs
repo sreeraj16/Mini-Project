@@ -6,19 +6,19 @@ let floatingWindow = null;
 let overlayWindow = null;
 
 const shortcuts = {
-  toggleFloating: "CommandOrControl+Shift+Space",
+  toggleFloating: "CommandOrControl+Space",
   emergencyStop: "CommandOrControl+Shift+Escape",
 };
 const devUrl = process.env.ORCHESTRA_UI_URL || "http://127.0.0.1:5173";
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: 1480,
-    height: 940,
-    minWidth: 1120,
-    minHeight: 720,
-    backgroundColor: "#090d16",
-    title: "ORCHESTRA AI — Real-Time Computer Operator",
+    width: 1240,
+    height: 760,
+    minWidth: 940,
+    minHeight: 620,
+    backgroundColor: "#18181a",
+    title: "Orchestra",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -57,8 +57,8 @@ function createFloatingWindow() {
     alwaysOnTop: true,
     resizable: true,
     skipTaskbar: false,
-    backgroundColor: "#0c111d",
-    title: "ORCHESTRA Floating Assistant",
+    backgroundColor: "#1e1e22",
+    title: "Orchestra",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -178,6 +178,15 @@ ipcMain.handle("orchestra:update-shortcuts", (_evt, next) => {
   if (next?.toggleFloating) shortcuts.toggleFloating = String(next.toggleFloating);
   if (next?.emergencyStop) shortcuts.emergencyStop = String(next.emergencyStop);
   return { shortcuts, status: registerShortcuts() };
+});
+
+ipcMain.handle("orchestra:set-login-item", (_evt, openAtLogin) => {
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(openAtLogin) });
+    return { ok: true, openAtLogin: Boolean(openAtLogin) };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
 });
 
 app.whenReady().then(() => {

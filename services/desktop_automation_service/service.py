@@ -1282,7 +1282,7 @@ class DesktopAutomationService:
                         window_class_pattern=item["window_class_pattern"],
                         allow_launch=True,
                         allow_focus=True,
-                        allow_input=False,
+                        allow_input=True,
                         allow_capture=True,
                     )
                 )
@@ -1655,7 +1655,7 @@ class DesktopAutomationService:
         ).scalars().all()
         if not rows:
             raise PermissionDeniedError(
-                "Keyboard input is locked. Enable 'Input' (or Full Control) in Permissions first.",
+                "Keyboard input is paused. Enable 'Desktop control' in Access settings (or Settings → App Permissions).",
                 code=ErrorCode.APP_PERMISSION_DENIED,
             )
 
@@ -2089,7 +2089,7 @@ class DesktopAutomationService:
         ).scalars().all()
         if not rows:
             raise PermissionDeniedError(
-                "Keyboard input is locked. Enable 'Input' (or Full Desktop Control) in Security & Perms first.",
+                "Keyboard input is paused. Enable 'Desktop control' in Access settings (or Settings → App Permissions).",
                 code=ErrorCode.APP_PERMISSION_DENIED,
             )
 

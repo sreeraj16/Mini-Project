@@ -196,6 +196,8 @@ class AppContainer:
                         for app_k, note_list in notes_map.items():
                             if isinstance(note_list, list):
                                 self.desktop.freefall.app_notes[str(app_k).lower()] = [str(n) for n in note_list[:5]]
+                elif row.key == "jiwa_connection":
+                    self.llm.restore_persistent_config(row.value_json or {})
             await session.commit()
         self.logger.info("ORCHESTRA AI gateway started (mode=%s, llm=%s)", self.settings.runtime_mode, self.llm.provider_name)
 
@@ -448,6 +450,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             client_info=request.headers.get("user-agent", ""),
         )
         await container.desktop.seed_default_app_permissions(session, user.id)
+        # Ensure existing accounts respect default Access -> desktop_control=True
+        pref_rows = await container.audit.get_settings(session)
+        stored_prefs = next((r.value_json for r in pref_rows if r.key == "jiwa_prefs"), {}) or {}
+        if (stored_prefs.get("access") or {}).get("desktop_control", True):
+            await container.desktop.grant_full_desktop_profile(session, user.id, allow_input=True)
         return {
             "user": {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role},
             "tokens": tokens.model_dump(),
@@ -1733,7 +1740,238 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- Jiwa (MIT) Windows Multilingual, Side-by-Side Tiling & Numbered Control Grid ---
     @app.get("/api/v1/jiwa/status")
     async def jiwa_status(_user: UserRow = Depends(current_user)):
-        return container.desktop.jiwa_grid.status()
+        st = container.desktop.jiwa_grid.status()
+        st["version"] = "0.9.3"
+        return st
+
+    # --- Jiwa Connections (Local commands / Provider API key / Custom OpenAI-compatible Server) ---
+    @app.get("/api/v1/connections/status")
+    async def connections_status(_user: UserRow = Depends(current_user)):
+        return container.llm.status_summary()
+
+    @app.post("/api/v1/connections/detect")
+    async def connections_detect(body: dict[str, Any], _user: UserRow = Depends(current_user)):
+        return await container.llm.detect_key_and_model(
+            api_key=str(body.get("api_key", "")),
+            base_url=str(body.get("base_url", "")),
+            preferred_provider=body.get("provider"),
+        )
+
+    @app.post("/api/v1/connections/configure")
+    async def connections_configure(body: dict[str, Any], user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):
+        req_provider = str(body.get("provider", container.llm.provider_name))
+        req_key = body.get("api_key")
+        req_base = body.get("base_url")
+        req_model = body.get("model")
+        if req_provider == "auto" or (req_key and not req_model):
+            detected = await container.llm.detect_key_and_model(
+                api_key=str(req_key or ""),
+                base_url=str(req_base or ""),
+                preferred_provider=None if req_provider == "auto" else req_provider,
+            )
+            if detected["provider"] == "unknown":
+                raise HTTPException(status_code=400, detail=detected["message"])
+            req_provider = detected["provider"]
+            if not req_model and detected.get("model"):
+                req_model = detected["model"]
+            if not req_base and detected.get("base_url"):
+                req_base = detected["base_url"]
+        try:
+            summary = container.llm.configure(
+                provider=req_provider,
+                api_key=req_key,
+                model=req_model,
+                base_url=req_base,
+                approval_mode=body.get("approval_mode"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        await container.audit.upsert_setting(
+            session,
+            key="jiwa_connection",
+            value=container.llm.export_persistent_config(),
+            category="connections",
+            description="Active AI provider connection settings",
+            updated_by=user.id,
+        )
+        await container.audit.record(
+            session,
+            event_type="connections.configured",
+            actor_type="user",
+            actor_id=user.id,
+            user_id=user.id,
+            resource_type="connection",
+            resource_id=summary["provider"],
+            action="configure",
+            details={"provider": summary["provider"], "model": summary["model"], "approval_mode": summary["approval_mode"]},
+        )
+        return summary
+
+    @app.post("/api/v1/connections/disconnect")
+    async def connections_disconnect(user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):
+        summary = container.llm.configure(provider="none", model="local-commands", base_url="")
+        await container.audit.upsert_setting(
+            session,
+            key="jiwa_connection",
+            value=container.llm.export_persistent_config(),
+            category="connections",
+            description="Active AI provider connection settings",
+            updated_by=user.id,
+        )
+        return summary
+
+    @app.post("/api/v1/connections/test")
+    async def connections_test(body: dict[str, Any], _user: UserRow = Depends(current_user)):
+        return await container.llm.test_connection(
+            provider=str(body.get("provider", container.llm.provider_name)),
+            base_url=body.get("base_url"),
+            api_key=body.get("api_key"),
+            model=body.get("model"),
+            test_vision=bool(body.get("test_vision", False)),
+        )
+
+    @app.get("/api/v1/connections/models")
+    async def connections_models(
+        provider: str | None = None,
+        base_url: str | None = None,
+        _user: UserRow = Depends(current_user),
+    ):
+        return await container.llm.list_models(provider=provider, base_url=base_url)
+
+    # --- Jiwa UI / Voice / Floating Bar Preferences ---
+    _DEFAULT_JIWA_PREFS: dict[str, Any] = {
+        "wake_word_enabled": False,
+        "wake_mode": "local",
+        "play_gemini_voice_replies": True,
+        "play_chime": True,
+        "speak_typed_replies": False,
+        "approval_mode": "hands-free",
+        "floating_bar_enabled": True,
+        "shortcut": "Ctrl Space",
+        "show_in": "both",
+        "open_at_login": False,
+        "theme": "auto",
+        "send_anonymous_diagnostics": False,
+        "stt_lang": "en-US",
+        "voice_engine": "Local speech recognition",
+        "access": {
+            "desktop_control": True,
+            "screen_view": True,
+            "microphone": True,
+            "app_launch": True,
+            "file_access": True,
+        },
+    }
+
+    @app.get("/api/v1/jiwa/preferences")
+    async def get_jiwa_prefs(_user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):
+        rows = await container.audit.get_settings(session)
+        stored = next((r.value_json for r in rows if r.key == "jiwa_prefs"), {}) or {}
+        merged = {**_DEFAULT_JIWA_PREFS, **stored}
+        merged["access"] = {**_DEFAULT_JIWA_PREFS["access"], **(stored.get("access") or {})}
+        return merged
+
+    @app.patch("/api/v1/jiwa/preferences")
+    async def update_jiwa_prefs(body: dict[str, Any], user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):
+        rows = await container.audit.get_settings(session)
+        stored = dict(next((r.value_json for r in rows if r.key == "jiwa_prefs"), {}) or {})
+        for k in (
+            "wake_word_enabled", "wake_mode", "play_gemini_voice_replies", "play_chime",
+            "speak_typed_replies", "approval_mode", "floating_bar_enabled", "shortcut",
+            "show_in", "open_at_login", "theme", "send_anonymous_diagnostics", "stt_lang",
+            "voice_engine",
+        ):
+            if k in body:
+                stored[k] = body[k]
+        if isinstance(body.get("access"), dict):
+            acc = {**_DEFAULT_JIWA_PREFS["access"], **(stored.get("access") or {})}
+            for ak, av in body["access"].items():
+                if ak in acc:
+                    acc[ak] = bool(av)
+            stored["access"] = acc
+            # Sync global Access toggles directly to real DB AppPermissionRow flags
+            perm_rows = (
+                await session.execute(select(AppPermissionRow).where(AppPermissionRow.user_id == user.id))
+            ).scalars().all()
+            if not perm_rows:
+                await container.desktop.seed_default_app_permissions(session, user.id)
+                perm_rows = (
+                    await session.execute(select(AppPermissionRow).where(AppPermissionRow.user_id == user.id))
+                ).scalars().all()
+            for pr in perm_rows:
+                if "desktop_control" in body["access"]:
+                    pr.allow_input = bool(body["access"]["desktop_control"])
+                if "app_launch" in body["access"]:
+                    pr.allow_launch = bool(body["access"]["app_launch"])
+                if "screen_view" in body["access"]:
+                    pr.allow_capture = bool(body["access"]["screen_view"])
+        if "approval_mode" in body and body["approval_mode"] in ("hands-free", "sensitive", "always"):
+            container.llm.configure(provider=container.llm.provider_name, approval_mode=body["approval_mode"])
+        await container.audit.upsert_setting(
+            session,
+            key="jiwa_prefs",
+            value=stored,
+            category="jiwa",
+            description="Jiwa interface, voice, shortcut, and permission preferences",
+            updated_by=user.id,
+        )
+        merged = {**_DEFAULT_JIWA_PREFS, **stored}
+        merged["access"] = {**_DEFAULT_JIWA_PREFS["access"], **(stored.get("access") or {})}
+        return merged
+
+    # --- Jiwa Unified Activity Timeline ---
+    if not hasattr(container, "_jiwa_activity"):
+        container._jiwa_activity = []  # type: ignore[attr-defined]
+
+    @app.get("/api/v1/activity")
+    async def list_jiwa_activity(limit: int = Query(default=60, ge=1, le=200), user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):
+        from datetime import UTC, datetime
+        events: list[dict[str, Any]] = list(getattr(container, "_jiwa_activity", []))
+        audit_rows = await container.audit.list_events(session, user_id=user.id, limit=min(limit, 50))
+        label_map = {
+            "desktop.estop_triggered": "Desktop controls stopped",
+            "desktop.estop_reset": "Desktop controls resumed",
+            "desktop.launch_app": "Opened desktop app",
+            "connections.configured": "AI connection updated",
+            "rag.folder_indexed": "Knowledge folder indexed",
+            "privacy.updated": "Privacy preferences updated",
+            "security.folder_scope_added": "Folder access granted",
+            "security.full_desktop_profile_granted": "Full desktop access enabled",
+        }
+        for r in audit_rows:
+            events.append({
+                "id": f"aud_{r.id}",
+                "message": label_map.get(r.event_type, r.event_type.replace(".", " ").replace("_", " ").capitalize()),
+                "detail": str(r.resource_id or ""),
+                "tone": "muted" if "stopped" in r.event_type else ("accent" if r.outcome == "SUCCESS" and r.event_type.startswith(("desktop.", "connections.")) else "default"),
+                "timestamp": r.created_at.isoformat(),
+                "time": r.created_at.strftime("%H:%M:%S"),
+            })
+        events.sort(key=lambda e: e.get("timestamp") or datetime.now(UTC).isoformat(), reverse=True)
+        return events[:limit]
+
+    @app.post("/api/v1/activity/log")
+    async def log_jiwa_activity(body: dict[str, Any], _user: UserRow = Depends(current_user)):
+        from datetime import UTC, datetime
+        now = datetime.now(UTC)
+        entry = {
+            "id": f"ui_{uuid4().hex[:10]}",
+            "message": str(body.get("message", "")).strip()[:200],
+            "detail": str(body.get("detail", "")).strip()[:200],
+            "tone": str(body.get("tone", "default")),
+            "timestamp": now.isoformat(),
+            "time": datetime.now().strftime("%H:%M:%S"),
+        }
+        if entry["message"]:
+            buf = getattr(container, "_jiwa_activity", [])
+            buf.insert(0, entry)
+            container._jiwa_activity = buf[:120]  # type: ignore[attr-defined]
+        return entry
+
+    @app.delete("/api/v1/activity")
+    async def clear_jiwa_activity(_user: UserRow = Depends(current_user)):
+        container._jiwa_activity = []  # type: ignore[attr-defined]
+        return {"cleared": True}
 
     @app.post("/api/v1/desktop/tile")
     async def desktop_tile(body: dict[str, Any], user: UserRow = Depends(current_user), session: AsyncSession = Depends(get_db)):

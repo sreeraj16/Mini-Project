@@ -562,7 +562,7 @@ class TakeoverState:
 class TakeoverController:
     """Guarantees the AI NEVER fights the user's real mouse or keyboard."""
 
-    def __init__(self, move_threshold_px: int = 24) -> None:
+    def __init__(self, move_threshold_px: int = 45) -> None:
         self._lock = threading.Lock()
         self._threshold = move_threshold_px
         self._state = TakeoverState()

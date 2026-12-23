@@ -372,6 +372,33 @@ def test_jiwa_hinglish_tiling_and_numbered_controls() -> None:
     assert grid.get(1)["text"] == "Save"
 
 
+def test_program_not_hijacked_as_telemetry_and_key_detection() -> None:
+    from packages.core.adapters.llm_provider import detect_provider_from_key
+    from services.agent_runtime_service.skydive_agents import split_continuous_steps
+
+    steps = split_continuous_steps("open notepad and write an c program to print some of n natural numbers")
+    assert [classify_step_intent(s) for s in steps] == ["launch", "generate_and_type"]
+
+    # Word-boundary guard: 'program' must NEVER trigger 'ram' telemetry, and write commands take priority
+    assert classify_step_intent("write a python script to monitor CPU and RAM") == "generate_and_type"
+    assert classify_step_intent("write a c program to add two numbers") == "generate_and_type"
+    assert classify_step_intent("open notepad and write an leave application to HR") != "telemetry"
+    assert classify_step_intent("system info") == "telemetry"
+    assert classify_step_intent("check ram") == "telemetry"
+
+    # API key prefix auto-detection (including whitespace/Bearer cleanup and unknown key guard)
+    assert detect_provider_from_key("AIzaSyFakeKey123456") == "gemini"
+    assert detect_provider_from_key("  Bearer AIzaSyFakeKey123456  ") == "gemini"
+    assert detect_provider_from_key("AQ.FakeGeminiKey123") == "gemini"
+    assert detect_provider_from_key("sk-or-v1-fake123456") == "openrouter"
+    assert detect_provider_from_key("sk-ant-api03-fake123") == "anthropic"
+    assert detect_provider_from_key("gsk_fakegroqkey12345") == "groq"
+    assert detect_provider_from_key("sk-proj-fakeopenai12") == "openai"
+    assert detect_provider_from_key("http://127.0.0.1:11434/v1") == "ollama"
+    assert detect_provider_from_key("http://127.0.0.1:1234/v1") == "custom"
+    assert detect_provider_from_key("totally-unknown-key-12345") == "unknown"
+
+
 
 
 

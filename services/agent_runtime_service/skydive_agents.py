@@ -184,10 +184,19 @@ _WRITE_PREFIX_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+_TELEMETRY_RE = re.compile(
+    r"\b(?:system\s+info|cpu|ram|memory\s+usage|disk\s+space|pc\s+status|specs|battery|what\s+time|date\s+today)\b",
+    re.IGNORECASE,
+)
+_SETTINGS_RE = re.compile(
+    r"\b(?:display\s+settings|sound\s+settings|wifi\s+settings|wi-fi\s+settings|bluetooth\s+settings|windows\s+update|open\s+settings|settings)\b",
+    re.IGNORECASE,
+)
+
 # Clear generative writing patterns (NOT literal dictation!)
 _GENERATIVE_VERB_RE = re.compile(r"^(?:draft|compose|generate)\b", re.IGNORECASE)
 _GENERATIVE_TOPIC_RE = re.compile(
-    r"\b(?:leave\s+application|leave\s+letter|resignation(?:\s+letter)?|cover\s+letter|resume|cv|bio|essay|paragraph|story|poem|speech|article|blog(?:\s+post)?|email|mail|apology(?:\s+letter|\s+note)?|invitation|thank[\s\-]you\s+(?:note|letter|email)|proposal|summary|agenda|memo|script|python\s+(?:script|code|program|function)|javascript\s+(?:script|code|function)|html\s+page|sql\s+query|program|code|todo\s+list|to-do\s+list|checklist|outline|tweet|linkedin\s+post|caption|faq|guide|application\s+to|letter\s+to|message\s+to|note\s+about|notes\s+about|report\s+about|report\s+on|instructions\s+for)\b",
+    r"\b(?:leave\s+application|sick\s+leave|medical\s+leave|leave\s+letter|resignation(?:\s+letter)?|cover\s+letter|resume|cv|bio|essay|paragraph|story|poem|speech|article|blog(?:\s+post)?|email|mail|apology(?:\s+letter|\s+note)?|invitation|thank[\s\-]you\s+(?:note|letter|email)|proposal|summary|agenda|memo|script|(?:c|c\+\+|cpp|python|java|javascript|js|html|css|sql|rust|go|typescript|ts)\s+(?:script|code|program|function|app|snippet)|html\s+page|sql\s+query|program|code|algorithm|todo\s+list|to-do\s+list|checklist|outline|tweet|linkedin\s+post|caption|faq|guide|application\s+to|letter\s+to|message\s+to|note\s+about|notes\s+about|report\s+about|report\s+on|instructions\s+for)\b",
     re.IGNORECASE,
 )
 
@@ -462,7 +471,7 @@ def classify_step_intent(step: str) -> str:
         return "tile_side_by_side"
     if parse_snap_target_command(step) is not None:
         return "snap_target"
-    if low in ("show numbers", "numbers dikhao", "number controls", "label controls"):
+    if low in ("show numbers", "numbers dikhao", "number controls", "label controls", "show controls", "controls dikhao"):
         return "show_numbers"
     if re.match(r"^click\s+#?(\d{1,2})$", low):
         return "click_number"
@@ -557,16 +566,16 @@ def classify_step_intent(step: str) -> str:
         return "mute"
     if any(k in low for k in ("play pause", "pause music", "resume music", "play music")):
         return "play_pause"
-    if any(k in low for k in ("system info", "cpu", "ram", "memory usage", "disk space", "pc status", "specs", "battery", "what time", "date today")):
+    if _extract_write_text(step) is not None:
+        t_mode, _ = classify_typing_mode(step)
+        return "generate_and_type" if t_mode == "generative" else "type_text"
+    if _TELEMETRY_RE.search(low):
         return "telemetry"
     if low.startswith("copy "):
         return "clipboard_set"
     if any(k in low for k in ("read clipboard", "show clipboard", "what's copied")):
         return "clipboard_get"
-    if _extract_write_text(step) is not None:
-        t_mode, _ = classify_typing_mode(step)
-        return "generate_and_type" if t_mode == "generative" else "type_text"
-    if any(k in low for k in ("display settings", "sound settings", "wifi settings", "wi-fi", "bluetooth settings", "windows update", "open settings", "settings")):
+    if _SETTINGS_RE.search(low):
         return "settings"
     if low.startswith(("go to ", "browse ", "search google for ", "google ", "search web for ", "youtube ")):
         return "url"
@@ -606,19 +615,28 @@ class AgenticSkydiveCoordinator:
         self._sessions: dict[str, ContinuousSessionState] = {}
 
     async def generate_content(self, prompt: str) -> tuple[str, str]:
-        """Generate ready-to-paste text via configured LLM, or clearly labelled template fallback."""
+        """Generate ready-to-paste text/code via configured LLM, or clearly labelled template fallback."""
         if self._llm is not None and getattr(self._llm, "is_configured", False):
             try:
                 sys_prompt = (
-                    "You are ORCHESTRA AI Document Agent. Produce clean, complete, ready-to-paste "
-                    "plain text (no markdown code fences, no meta commentary) tailored directly to the user's request."
+                    "You are Orchestra AI Assistant. Produce clean, complete, accurate, ready-to-paste "
+                    "plain text or source code (NO markdown triple-backtick fences, NO conversational preamble "
+                    "or extra explanation unless asked) tailored directly to the user's request."
                 )
                 resp = await self._llm.complete(sys_prompt, prompt)
                 content = str((resp.get("content") if isinstance(resp, dict) else getattr(resp, "content", "")) or "").strip()
+                # Strip accidental markdown code fences so clean code pastes straight into Notepad/editors
+                if content.startswith("```"):
+                    content = re.sub(r"^```[a-zA-Z0-9\+\#]*\s*\n?", "", content)
+                    content = re.sub(r"\n?```\s*$", "", content).strip()
                 if content:
-                    return content, f"llm:{getattr(self._llm, 'provider_name', 'configured')}"
-            except Exception:
-                pass
+                    prov = (resp.get("provider") if isinstance(resp, dict) else None) or getattr(self._llm, "provider_name", "configured")
+                    mdl = (resp.get("model") if isinstance(resp, dict) else None) or ""
+                    return content, f"llm:{prov}" + (f":{mdl}" if mdl else "")
+            except Exception as exc:
+                # Surface the honest API error cleanly rather than silently swallowing it
+                fallback = _generate_structured_template(prompt)
+                return fallback, f"llm_error:{exc}"
         return _generate_structured_template(prompt), "document_template_fallback"
 
     def get_session(self, user_id: str) -> ContinuousSessionState:
@@ -717,6 +735,12 @@ class AgenticSkydiveCoordinator:
                 "a2a_messages": [], "failure_category": "none", "generation_source": "none",
                 "llm_configured": bool(self._llm and getattr(self._llm, "is_configured", False)),
             }
+
+        # Auto-resume transient mouse-jitter takeover when user explicitly issues a new hands-free command
+        if pre_intent not in ("takeover", "estop", "wf_cancel", "ignored_fragment"):
+            tk = self._desktop.takeover.status()
+            if tk.get("takeover_active") and str(tk.get("reason") or "").startswith("Detected physical mouse movement"):
+                self._desktop.takeover.hand_back()
 
         async with ctx.exec_lock:
             ctx.cancel_requested = False
@@ -1295,7 +1319,12 @@ class AgenticSkydiveCoordinator:
                     )
                     if row.verified:
                         ctx.has_typed_in_active_app = True
-                        src_note = "AI model" if generation_source.startswith("llm:") else "structured template (no LLM key configured)"
+                        if generation_source.startswith("llm:"):
+                            src_note = f"AI model ({generation_source.removeprefix('llm:')})"
+                        elif generation_source.startswith("llm_error:"):
+                            src_note = f"template fallback (API error: {generation_source.removeprefix('llm_error:')[:100]})"
+                        else:
+                            src_note = "structured template (no LLM key configured)"
                         msg = f"Generated {len(generated_text)} chars via {src_note} and typed into {ctx.last_active_app or row.target_app}."
                     else:
                         failure_category = "verification_failed"
@@ -1540,7 +1569,37 @@ class AgenticSkydiveCoordinator:
                     primary_mode, primary_data = "rag", rag_res
 
                 else:
-                    needs_folder = any(k in low for k in ("csv", "folder", "documents", "find", "excel", "report", "output"))
+                    needs_folder = any(k in low for k in ("csv", "folder", "documents", "find the", "excel", "workbook", "word report", "word summary", "output folder", "analyse", "analyze"))
+                    # Use the user's connected API key LLM for general AI requests, coding questions, and prompts
+                    if not needs_folder and self._llm is not None and getattr(self._llm, "is_configured", False):
+                        try:
+                            sys_prompt = (
+                                "You are Orchestra AI, a helpful Windows desktop assistant. "
+                                "Answer clearly and concisely. If the user asks for code, provide clean working code."
+                            )
+                            resp = await self._llm.complete(sys_prompt, step_raw)
+                            content = str((resp.get("content") if isinstance(resp, dict) else getattr(resp, "content", "")) or "").strip()
+                            prov = (resp.get("provider") if isinstance(resp, dict) else None) or getattr(self._llm, "provider_name", "llm")
+                            mdl = (resp.get("model") if isinstance(resp, dict) else None) or ""
+                            generation_source = f"llm:{prov}" + (f":{mdl}" if mdl else "")
+                            if content:
+                                _trace("voice_assistant", "llm_answer", "COMPLETED", f"Answered via {generation_source}", int((time.monotonic() - t_step) * 1000))
+                                results.append({"mode": "ai_answer", "message": content, "data": {"source": generation_source, "provider": prov, "model": mdl}})
+                                spoken_parts.append(content)
+                                primary_mode, primary_data = "ai_answer", {"source": generation_source, "provider": prov, "model": mdl}
+                                await asyncio.sleep(0.01)
+                                continue
+                        except Exception as exc:
+                            err_msg = f"AI model request failed: {exc}"
+                            failure_category = "llm_error"
+                            _trace("voice_assistant", "llm_answer", "FAILED", err_msg, int((time.monotonic() - t_step) * 1000))
+                            results.append({"mode": "error", "message": err_msg, "data": {"error": str(exc)}})
+                            spoken_parts.append(err_msg)
+                            primary_mode, primary_data = "error", {"error": str(exc)}
+                            all_verified = False
+                            await asyncio.sleep(0.01)
+                            continue
+
                     if needs_folder and not folder_scope:
                         first_scope = (
                             await session.execute(
